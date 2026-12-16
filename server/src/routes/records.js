@@ -106,13 +106,14 @@ router.get('/collector-route', authenticate, async (req, res) => {
     }
 
     const targetDate = date || new Date().toISOString().split('T')[0];
+    const tsExpr = effectiveCaptureTsSql('r');
 
     const result = await query(
       `SELECT
          r.id, r.module, r.latitude, r.longitude, r.accuracy_m,
          r.owner_name, r.status, r.ghana_post_address,
          COALESCE(r.location_name, r.ghana_post_address) AS location_name,
-         r.capture_time, r.created_at,
+         ${tsExpr} AS capture_time, r.created_at,
          u.full_name AS collector_name,
          z.name AS zone_name,
          (SELECT file_path FROM photos WHERE record_id = r.id ORDER BY sort_order ASC, uploaded_at ASC LIMIT 1) AS primary_photo
@@ -120,11 +121,10 @@ router.get('/collector-route', authenticate, async (req, res) => {
        JOIN users u ON r.created_by = u.id
        LEFT JOIN zones z ON r.zone_id = z.id
        WHERE r.created_by = $1
-         AND (
-           DATE(r.capture_time AT TIME ZONE 'UTC') = $2::date
-           OR DATE(r.created_at AT TIME ZONE 'UTC') = $2::date
-         )
-       ORDER BY COALESCE(r.capture_time, r.created_at) ASC;`,
+         AND r.latitude IS NOT NULL
+         AND r.longitude IS NOT NULL
+         AND DATE(${tsExpr} AT TIME ZONE 'UTC') = $2::date
+       ORDER BY ${tsExpr} ASC;`,
       [collector_id, targetDate]
     );
 
@@ -213,8 +213,17 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     if (status) {
-      conditions.push(`r.status = $${paramIndex++}`);
-      params.push(status);
+      const statuses = String(status)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (statuses.length > 1) {
+        conditions.push(`r.status = ANY($${paramIndex++}::text[])`);
+        params.push(statuses);
+      } else if (statuses.length === 1) {
+        conditions.push(`r.status = $${paramIndex++}`);
+        params.push(statuses[0]);
+      }
     }
 
     if (no_gps === '1' || no_gps === 'true') {

@@ -144,9 +144,28 @@ export default function RouteTrackerPanel({ onSelectRoute, onClearRoute, activeR
   const [selectedId, setSelectedId] = useState('');
   const [selectedOfficer, setSelectedOfficer] = useState(null);
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [activeDates, setActiveDates] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [showTimeline, setShowTimeline] = useState(true);
+
+  /* Load active collection dates whenever officer changes */
+  useEffect(() => {
+    if (!selectedId) {
+      setActiveDates([]);
+      return;
+    }
+    api
+      .get(`/api/records/active-dates?created_by=${selectedId}`)
+      .then((res) => {
+        const dates = res.data?.dates || [];
+        setActiveDates(dates);
+        if (dates.length > 0 && !dates.some((d) => d.date === selectedDate)) {
+          setSelectedDate(dates[0].date);
+        }
+      })
+      .catch(() => setActiveDates([]));
+  }, [selectedId]);
 
   /* Load officer list */
   useEffect(() => {
@@ -171,21 +190,22 @@ export default function RouteTrackerPanel({ onSelectRoute, onClearRoute, activeR
     setError(null);
   };
 
-  const handleTrace = async () => {
+  const handleTrace = async (overrideDate) => {
+    const targetDate = typeof overrideDate === 'string' ? overrideDate : selectedDate;
     if (!selectedId) return;
     setLoading(true);
     setError(null);
     try {
       const res = await api.get(
-        `/api/records/collector-route?collector_id=${selectedId}&date=${selectedDate}`
+        `/api/records/collector-route?collector_id=${selectedId}&date=${targetDate}`
       );
       if (!res.data?.points?.length) {
         setError(
           `No GPS records found for this officer on ${new Date(
-            selectedDate + 'T00:00:00'
-          ).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}. The officer may not have worked that day, or records have no coordinates yet.`
+            targetDate + 'T00:00:00'
+          ).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}.`
         );
-        onClearRoute();
+        onSelectRoute(null);
       } else {
         onSelectRoute({ ...res.data, officer: selectedOfficer });
         setShowTimeline(true);
@@ -280,6 +300,27 @@ export default function RouteTrackerPanel({ onSelectRoute, onClearRoute, activeR
               className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-xl bg-white text-gray-800 font-semibold focus:ring-2 focus:ring-purple-400 focus:border-purple-400 focus:outline-none text-xs"
             />
           </div>
+          {activeDates.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {activeDates.slice(0, 4).map((d) => (
+                <button
+                  key={d.date}
+                  type="button"
+                  onClick={() => {
+                    setSelectedDate(d.date);
+                    handleTrace(d.date);
+                  }}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                    d.date === selectedDate
+                      ? 'bg-purple-600 text-white border-purple-600'
+                      : 'bg-purple-50 hover:bg-purple-100 text-purple-700 border-purple-200'
+                  }`}
+                >
+                  {new Date(d.date + 'T00:00:00').toLocaleDateString([], { month: 'short', day: 'numeric' })} ({d.count})
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Trace CTA */}

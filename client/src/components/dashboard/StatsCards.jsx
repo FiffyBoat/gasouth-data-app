@@ -243,7 +243,7 @@ export default function StatsCards({ stats = {}, selectedDate }) {
         icon: Clock,
         color: 'text-blue-700 bg-blue-50 border-blue-200',
         subtitle: `${stats.submitted_count || 0} supervisor, ${stats.reviewed_count || 0} budget`,
-        to: '/records?scope=mine&status=submitted',
+        to: '/records?scope=mine&status=submitted,reviewed',
       },
       {
         label: "Day's Output",

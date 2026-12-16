@@ -424,6 +424,7 @@ export default function Records() {
             >
               <option value="">All Statuses</option>
               <option value="draft">Draft (Collector)</option>
+              <option value="submitted,reviewed">Under Review (Submitted + Reviewed)</option>
               <option value="submitted">Submitted (Needs Supervisor Review)</option>
               <option value="reviewed">Reviewed (Needs Budget Director Approval)</option>
               <option value="approved">Approved &amp; Certified</option>
