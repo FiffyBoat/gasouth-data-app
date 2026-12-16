@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   FileText,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   ShieldCheck,
   Award,
   Target,
+  ArrowUpRight,
   /* FUTURE BILLING ICONS — uncomment when billing module is activated:
   Coins,
   Landmark,
@@ -16,8 +18,9 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 
-export default function StatsCards({ stats = {} }) {
+export default function StatsCards({ stats = {}, selectedDate }) {
   const { user, hasRole } = useAuth();
+  const activeDate = selectedDate || stats.selected_date || new Date().toISOString().split('T')[0];
 
   let cards = [];
 
@@ -30,6 +33,7 @@ export default function StatsCards({ stats = {} }) {
         icon: CheckCircle2,
         color: 'text-emerald-700 bg-emerald-50 border-emerald-200',
         subtitle: 'Finalized field records',
+        to: '/records?status=approved',
       },
       {
         label: 'Awaiting Budget Sign-Off',
@@ -37,6 +41,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Award,
         color: 'text-purple-700 bg-purple-50 border-purple-200',
         subtitle: `${stats.reviewed_count || 0} records awaiting your approval`,
+        to: '/review',
       },
       {
         label: 'Supervisor Queue',
@@ -44,6 +49,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Clock,
         color: 'text-blue-700 bg-blue-50 border-blue-200',
         subtitle: 'Under initial field review',
+        to: '/records?status=submitted',
       },
       {
         label: 'Total Mapped Units',
@@ -51,6 +57,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Building,
         color: 'text-gray-700 bg-gray-50 border-gray-200',
         subtitle: `${stats.property_count || 0} props, ${stats.business_count || 0} biz`,
+        to: '/records',
       },
       {
         label: 'Draft Records',
@@ -58,6 +65,7 @@ export default function StatsCards({ stats = {} }) {
         icon: FileText,
         color: 'text-amber-700 bg-amber-50 border-amber-200',
         subtitle: 'Incomplete field drafts',
+        to: '/records?status=draft',
       },
       {
         label: 'Avg GPS Accuracy',
@@ -92,6 +100,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Clock,
         color: 'text-blue-700 bg-blue-50 border-blue-200',
         subtitle: 'Needs supervisor verification',
+        to: '/review',
       },
       {
         label: 'Forwarded to Budget',
@@ -99,6 +108,7 @@ export default function StatsCards({ stats = {} }) {
         icon: ShieldCheck,
         color: 'text-purple-700 bg-purple-50 border-purple-200',
         subtitle: 'Endorsed for final approval',
+        to: '/records?status=reviewed',
       },
       {
         label: 'Certified & Approved',
@@ -106,6 +116,7 @@ export default function StatsCards({ stats = {} }) {
         icon: CheckCircle2,
         color: 'text-emerald-700 bg-emerald-50 border-emerald-200',
         subtitle: 'Approved in system',
+        to: '/records?status=approved',
       },
       {
         label: 'Total Mapped Units',
@@ -113,6 +124,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Building,
         color: 'text-indigo-700 bg-indigo-50 border-indigo-200',
         subtitle: `${stats.property_count || 0} props, ${stats.business_count || 0} biz`,
+        to: '/records',
       },
       {
         label: 'Anomalies & Flags',
@@ -120,6 +132,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Flag,
         color: 'text-amber-700 bg-amber-50 border-amber-200',
         subtitle: `${stats.flagged_count || 0} flagged, ${stats.rejected_count || 0} rejected`,
+        to: '/records?status=rejected',
       },
       {
         label: 'Avg GPS Accuracy',
@@ -147,6 +160,7 @@ export default function StatsCards({ stats = {} }) {
         icon: CheckCircle2,
         color: 'text-emerald-700 bg-emerald-50 border-emerald-200',
         subtitle: 'Approved field records',
+        to: '/records?status=approved',
       },
       {
         label: 'Awaiting Budget Sign-Off',
@@ -154,6 +168,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Award,
         color: 'text-purple-700 bg-purple-50 border-purple-200',
         subtitle: `${stats.reviewed_count || 0} pending approval`,
+        to: '/records?status=reviewed',
       },
       {
         label: 'Supervisor Queue',
@@ -161,6 +176,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Clock,
         color: 'text-blue-700 bg-blue-50 border-blue-200',
         subtitle: 'Under field verification',
+        to: '/records?status=submitted',
       },
       {
         label: 'Total Geo-Records',
@@ -168,6 +184,7 @@ export default function StatsCards({ stats = {} }) {
         icon: Building,
         color: 'text-gray-700 bg-gray-50 border-gray-200',
         subtitle: `${stats.property_count || 0} props, ${stats.business_count || 0} biz`,
+        to: '/records',
       },
       {
         label: 'Draft Records',
@@ -175,6 +192,7 @@ export default function StatsCards({ stats = {} }) {
         icon: FileText,
         color: 'text-amber-700 bg-amber-50 border-amber-200',
         subtitle: 'Incomplete field drafts',
+        to: '/records?status=draft',
       },
       {
         label: 'Avg GPS Accuracy',
@@ -209,6 +227,7 @@ export default function StatsCards({ stats = {} }) {
         icon: FileText,
         color: 'text-primary-700 bg-primary-50 border-primary-200',
         subtitle: `${stats.property_count || 0} props, ${stats.business_count || 0} biz`,
+        to: '/records?scope=mine',
       },
       {
         label: 'Approved & Certified',
@@ -216,6 +235,7 @@ export default function StatsCards({ stats = {} }) {
         icon: CheckCircle2,
         color: 'text-emerald-700 bg-emerald-50 border-emerald-200',
         subtitle: 'Certified in system',
+        to: '/records?scope=mine&status=approved',
       },
       {
         label: 'Under Review',
@@ -223,20 +243,23 @@ export default function StatsCards({ stats = {} }) {
         icon: Clock,
         color: 'text-blue-700 bg-blue-50 border-blue-200',
         subtitle: `${stats.submitted_count || 0} supervisor, ${stats.reviewed_count || 0} budget`,
+        to: '/records?scope=mine&status=submitted',
       },
       {
-        label: "Today's Output",
+        label: "Day's Output",
         value: `${stats.today_count || 0} / ${stats.daily_target || 25}`,
         icon: Target,
         color: 'text-amber-700 bg-amber-50 border-amber-200',
         subtitle: `${Math.round(((stats.today_count || 0) / (stats.daily_target || 25)) * 100)}% of daily quota`,
+        to: `/records?scope=mine&date=${activeDate}`,
       },
       {
         label: 'Correction Needed',
         value: stats.rejected_count || 0,
         icon: Flag,
         color: 'text-rose-700 bg-rose-50 border-rose-200',
-        subtitle: 'Rejected by supervisor/budget',
+        subtitle: 'Tap to view rejected records',
+        to: '/records?scope=mine&status=rejected',
       },
       {
         label: 'Avg GPS Accuracy',
@@ -252,12 +275,9 @@ export default function StatsCards({ stats = {} }) {
     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
       {cards.map((card, idx) => {
         const Icon = card.icon;
-        return (
-          <div
-            key={idx}
-            className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex flex-col justify-between hover:border-gray-300 transition-colors"
-          >
-            <div className="flex items-center justify-between">
+        const inner = (
+          <>
+            <div className="flex items-center justify-between gap-1.5">
               <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider truncate">
                 {card.label}
               </span>
@@ -266,14 +286,40 @@ export default function StatsCards({ stats = {} }) {
               </div>
             </div>
 
-            <div className="mt-3">
-              <div className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight truncate">
-                {card.value}
+            <div className="mt-3 flex items-end justify-between gap-1">
+              <div className="min-w-0">
+                <div className="text-xl lg:text-2xl font-bold text-gray-900 tracking-tight truncate">
+                  {card.value}
+                </div>
+                <p className="text-[11px] text-gray-400 mt-0.5 truncate">
+                  {card.subtitle}
+                </p>
               </div>
-              <p className="text-[11px] text-gray-400 mt-0.5 truncate">
-                {card.subtitle}
-              </p>
+              {card.to && (
+                <ArrowUpRight className="w-3.5 h-3.5 text-gray-300 group-hover:text-primary-600 shrink-0 transition-colors" />
+              )}
             </div>
+          </>
+        );
+
+        if (card.to) {
+          return (
+            <Link
+              key={idx}
+              to={card.to}
+              className="group bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex flex-col justify-between hover:border-primary-300 hover:shadow-md active:scale-[0.99] transition-all cursor-pointer"
+            >
+              {inner}
+            </Link>
+          );
+        }
+
+        return (
+          <div
+            key={idx}
+            className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex flex-col justify-between"
+          >
+            {inner}
           </div>
         );
       })}

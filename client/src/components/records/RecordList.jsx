@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Building2,
@@ -10,10 +10,12 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ChevronDown,
   Camera,
   Edit2,
   Trash2,
   Download,
+  FileSpreadsheet,
   CheckCircle2,
   Globe,
   AlertTriangle,
@@ -29,11 +31,30 @@ const MODULE_ICONS = {
   market_stall: ShoppingBag,
 };
 
+function getDisplayCaptureDate(r) {
+  if (!r) return null;
+  const hasBill = !!(r.attributes?.bill_number);
+  if (
+    hasBill &&
+    (!r.capture_time || r.capture_time === r.created_at) &&
+    r.updated_at &&
+    r.updated_at !== r.created_at
+  ) {
+    return r.updated_at;
+  }
+  return r.capture_time || r.updated_at || r.created_at;
+}
+
 export default function RecordList({
   records = [],
   loading,
   onDeleteRecord,
   showPendingGpsBadge = false,
+  filters = {},
+  hasActiveFilters = false,
+  onClearFilters,
+  activeDates = [],
+  onSelectDate,
   pagination = { total: 0, pages: 1, limit: 50 },
   page = 1,
   limit = 50,
@@ -41,6 +62,60 @@ export default function RecordList({
   onLimitChange,
 }) {
   const { user, hasRole } = useAuth();
+  const [showLedgerMenu, setShowLedgerMenu] = useState(false);
+  const [exportingLedger, setExportingLedger] = useState(false);
+  const ledgerMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (ledgerMenuRef.current && !ledgerMenuRef.current.contains(e.target)) {
+        setShowLedgerMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleExportLedgerCSV = async (options = {}) => {
+    setShowLedgerMenu(false);
+    setExportingLedger(true);
+    try {
+      const targetStatus = options.status || 'all';
+      const params = new URLSearchParams({ format: 'ledger', status: targetStatus });
+      if (options.has_gps) params.append('has_gps', 'true');
+      if (options.capture_method) params.append('capture_method', options.capture_method);
+      const effectiveSource = options.source || (!options.has_gps && !options.capture_method ? filters.source : '');
+      if (effectiveSource) params.append('source', effectiveSource);
+
+      // Carry over active page filters (Officer, Date, Zone, Category)
+      if (filters.module) params.append('module', filters.module);
+      if (filters.zone_id) params.append('zone_id', filters.zone_id);
+      if (filters.created_by) params.append('created_by', filters.created_by);
+      else if (filters.scope) params.append('scope', filters.scope);
+      if (filters.date) params.append('date', filters.date);
+
+      const res = await api.get(`/api/records/export/csv?${params.toString()}`, {
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const suffix = options.status === 'approved'
+        ? 'approved'
+        : options.source || (options.has_gps ? 'gps' : options.capture_method === 'imported' ? 'imported' : 'all');
+      a.download = `gasouth_billing_ledger_${suffix}_${Date.now()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err) {
+      console.error('Billing Ledger CSV export failed:', err);
+      alert('Failed to download Billing Ledger CSV export.');
+    } finally {
+      setExportingLedger(false);
+    }
+  };
 
   const handleExportApprovedCSV = async () => {
     try {
@@ -288,6 +363,85 @@ export default function RecordList({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Import-Format Billing Ledger Export Dropdown */}
+          <div className="relative" ref={ledgerMenuRef}>
+            <button
+              type="button"
+              disabled={exportingLedger}
+              onClick={() => setShowLedgerMenu((v) => !v)}
+              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-xl font-semibold flex items-center gap-1.5 shadow-sm transition-colors"
+              title="Export CSV in the original imported Billing Ledger format with GPS updates"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{exportingLedger ? 'Exporting...' : 'Export Ledger (Import Format)'}</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {showLedgerMenu && (
+              <div className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-64 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-gray-200 py-1.5 z-30 text-xs divide-y divide-gray-100">
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => handleExportLedgerCSV({})}
+                    className="w-full text-left px-3.5 py-2 hover:bg-amber-50 text-gray-800 flex flex-col"
+                  >
+                    <span className="font-semibold">All Records (Complete Ledger)</span>
+                    <span className="text-[11px] text-gray-500">All statuses, with any captured GPS</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportLedgerCSV({ status: 'approved' })}
+                    className="w-full text-left px-3.5 py-2 hover:bg-emerald-50 text-emerald-800 flex flex-col"
+                  >
+                    <span className="font-semibold">Approved Records Only</span>
+                    <span className="text-[11px] text-emerald-600">Only certified &amp; approved records</span>
+                  </button>
+                </div>
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => handleExportLedgerCSV({ source: 'new' })}
+                    className="w-full text-left px-3.5 py-2 hover:bg-amber-50 text-gray-800 flex flex-col"
+                  >
+                    <span className="font-semibold">New Field Captures Only</span>
+                    <span className="text-[11px] text-gray-500">Fresh properties not in imported files</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportLedgerCSV({ source: 'imported_worked' })}
+                    className="w-full text-left px-3.5 py-2 hover:bg-amber-50 text-gray-800 flex flex-col"
+                  >
+                    <span className="font-semibold">Imported Bills Worked On</span>
+                    <span className="text-[11px] text-gray-500">Imported records updated in the field</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportLedgerCSV({ source: 'imported_unworked' })}
+                    className="w-full text-left px-3.5 py-2 hover:bg-amber-50 text-gray-800 flex flex-col"
+                  >
+                    <span className="font-semibold">Unworked Imported Drafts</span>
+                    <span className="text-[11px] text-gray-500">Pending imported items without GPS</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportLedgerCSV({ has_gps: true })}
+                    className="w-full text-left px-3.5 py-2 hover:bg-amber-50 text-gray-800 flex flex-col"
+                  >
+                    <span className="font-semibold">GPS-Tagged Records Only</span>
+                    <span className="text-[11px] text-gray-500">Only records with Latitude &amp; Longitude</span>
+                  </button>
+                </div>
+
+                {(filters.created_by || filters.date || filters.zone_id || filters.module || filters.scope) && (
+                  <div className="px-3.5 py-1.5 bg-gray-50 text-[10px] text-gray-500">
+                    Respects active Officer / Date / Zone filters
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={handleExportGeoJSON}
@@ -311,28 +465,72 @@ export default function RecordList({
       </div>
 
       {records.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center">
-          <MapPin className="w-10 h-10 text-gray-300 mx-auto mb-3" />
-          <h4 className="text-sm font-semibold text-gray-900">No records found</h4>
-          <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto">
-            {hasRole('collector')
+        <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-12 text-center space-y-3">
+          <MapPin className="w-10 h-10 text-gray-300 mx-auto" />
+          <h4 className="text-sm font-semibold text-gray-900">
+            {filters.date
+              ? `No records collected on ${new Date(filters.date + 'T00:00:00').toLocaleDateString([], {
+                  month: 'short',
+                  day: 'numeric',
+                  year: 'numeric',
+                })}`
+              : 'No records found'}
+          </h4>
+          <p className="text-xs text-gray-500 max-w-md mx-auto">
+            {hasActiveFilters
+              ? 'No records matched your current filter selection. Try clearing filters or picking an active collection date below.'
+              : hasRole('collector')
               ? 'Start capturing field records in the field with their exact GPS addresses and photos.'
               : 'No field records have been registered under this filter criteria yet.'}
           </p>
-          {hasRole('collector') && (
-            <Link
-              to="/capture"
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-primary-600 text-white rounded-xl text-xs font-semibold hover:bg-primary-700 transition-colors"
-            >
-              Capture First Record
-            </Link>
+
+          {activeDates.length > 0 && onSelectDate && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 text-[11px]">
+              <span className="text-gray-400">Active collection days:</span>
+              {activeDates.slice(0, 5).map((item) => (
+                <button
+                  key={item.date}
+                  type="button"
+                  onClick={() => onSelectDate(item.date)}
+                  className="px-2.5 py-1 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold transition-colors"
+                >
+                  {new Date(item.date + 'T00:00:00').toLocaleDateString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}{' '}
+                  ({item.count})
+                </button>
+              ))}
+            </div>
           )}
+
+          <div className="flex items-center justify-center gap-2 pt-1">
+            {hasActiveFilters && onClearFilters && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-xs font-semibold transition-colors"
+              >
+                Clear All Filters
+              </button>
+            )}
+            {hasRole('collector') && (
+              <Link
+                to="/capture"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary-600 text-white rounded-xl text-xs font-semibold hover:bg-primary-700 transition-colors"
+              >
+                Capture New Record
+              </Link>
+            )}
+          </div>
         </div>
       ) : (
         <>
           {/* Desktop Table View */}
           <div className="hidden md:block bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
-            <table className="min-w-full divide-y divide-gray-200 text-left text-xs">
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200 text-left text-xs">
               <thead className="bg-gray-50/75 text-gray-500 font-semibold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="px-4 py-3">Category</th>
@@ -386,17 +584,25 @@ export default function RecordList({
                       <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
                         {r.zone_name || 'Unassigned'}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-4 py-3">
                         <StatusBadge status={r.status} />
                         {!r.latitude && (
-                          <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700 border border-amber-200">
+                          <span className="ml-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700 border border-amber-200 whitespace-nowrap">
                             <AlertTriangle className="w-2.5 h-2.5" />
                             GPS Pending
                           </span>
                         )}
+                        {r.status === 'rejected' && r.review_comment && (
+                          <p className="mt-1 text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-0.5 max-w-[220px] truncate" title={r.review_comment}>
+                            Reason: {r.review_comment}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-gray-400 whitespace-nowrap">
-                        {new Date(r.created_at).toLocaleDateString()}
+                        {(() => {
+                          const dt = getDisplayCaptureDate(r);
+                          return dt ? new Date(dt).toLocaleDateString() : '—';
+                        })()}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
                         {/* READ */}
@@ -453,7 +659,8 @@ export default function RecordList({
                   );
                 })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
 
           {/* Mobile Card View */}
@@ -477,21 +684,21 @@ export default function RecordList({
                   key={r.id}
                   className="bg-white rounded-2xl border border-gray-200 p-4 shadow-sm flex flex-col gap-2"
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-600 flex items-center justify-center">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-lg bg-primary-50 text-primary-600 flex items-center justify-center shrink-0">
                         <Icon className="w-4 h-4" />
                       </div>
-                      <div>
-                        <h4 className="font-semibold text-gray-900 text-sm">
+                      <div className="min-w-0">
+                        <h4 className="font-semibold text-gray-900 text-sm truncate">
                           {r.owner_name || 'Untitled Record'}
                         </h4>
-                        <span className="text-[11px] text-gray-400 capitalize">
+                        <span className="text-[11px] text-gray-400 capitalize block truncate">
                           {r.module.replace('_', ' ')} • {r.zone_name || 'No zone'}
                         </span>
                       </div>
                     </div>
-                    <div className="flex flex-col items-end gap-1">
+                    <div className="flex flex-col items-end gap-1 shrink-0">
                       <StatusBadge status={r.status} />
                       {!r.latitude && (
                         <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-700 border border-amber-200">
@@ -502,21 +709,42 @@ export default function RecordList({
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs text-gray-500 font-mono">
-                    <div className="flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5 text-gray-400" />
-                      <span>{formatCoordinates(r.latitude, r.longitude)}</span>
+                  {r.status === 'rejected' && r.review_comment && (
+                    <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                      <span className="font-semibold">Rejection reason:</span> {r.review_comment}
                     </div>
-                    {r.photo_count > 0 && (
-                      <span className="flex items-center gap-1 text-gray-400 font-sans">
-                        <Camera className="w-3 h-3" />
-                        {r.photo_count}
+                  )}
+
+                  <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-2 text-xs text-gray-500">
+                    <div className="min-w-0">
+                      {(r.location_name || r.ghana_post_address) && (
+                        <div className="text-gray-800 font-medium truncate">
+                          {r.location_name || r.ghana_post_address}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1 font-mono text-[11px] text-gray-400">
+                        <MapPin className="w-3 h-3 text-gray-400 shrink-0" />
+                        <span className="truncate">{formatCoordinates(r.latitude, r.longitude)}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 text-[11px] text-gray-400">
+                      <span>
+                        {(() => {
+                          const dt = getDisplayCaptureDate(r);
+                          return dt ? new Date(dt).toLocaleDateString() : '';
+                        })()}
                       </span>
-                    )}
+                      {r.photo_count > 0 && (
+                        <span className="flex items-center gap-1">
+                          <Camera className="w-3 h-3" />
+                          {r.photo_count}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Actions Bar */}
-                  <div className="pt-2 border-t border-gray-100 flex items-center justify-end gap-2 text-xs">
+                  <div className="pt-2 border-t border-gray-100 flex flex-wrap items-center justify-end gap-2 text-xs">
                     <Link
                       to={`/records/${r.id}`}
                       className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold rounded-lg"

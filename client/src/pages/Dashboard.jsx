@@ -20,14 +20,17 @@ export default function Dashboard() {
   const [stats, setStats] = useState({});
   const [coverage, setCoverage] = useState([]);
   const [collectors, setCollectors] = useState([]);
+  const [collectorActiveDates, setCollectorActiveDates] = useState([]);
   const [activity, setActivity] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [loadingDate, setLoadingDate] = useState(false);
 
-  const fetchDashboard = async () => {
+  const fetchDashboard = async (dateStr = selectedDate) => {
     try {
       setLoading(true);
       const [statsRes, coverageRes, activityRes] = await Promise.all([
-        api.get('/api/dashboard/stats'),
+        api.get(`/api/dashboard/stats?date=${dateStr}`),
         api.get('/api/dashboard/coverage'),
         api.get('/api/dashboard/recent-activity'),
       ]);
@@ -37,13 +40,35 @@ export default function Dashboard() {
       setActivity(activityRes.data?.activity || []);
 
       if (hasRole('supervisor') || hasRole('admin')) {
-        const collectorsRes = await api.get('/api/dashboard/collector-stats');
+        const collectorsRes = await api.get(`/api/dashboard/collector-stats?date=${dateStr}`);
         setCollectors(collectorsRes.data?.collectors || []);
+        setCollectorActiveDates(collectorsRes.data?.active_dates || []);
       }
     } catch (err) {
       console.error('Error fetching dashboard:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleDateChange = async (newDate) => {
+    if (!newDate) return;
+    setSelectedDate(newDate);
+    setLoadingDate(true);
+    try {
+      if (hasRole('collector')) {
+        const statsRes = await api.get(`/api/dashboard/stats?date=${newDate}`);
+        setStats(statsRes.data || {});
+      }
+      if (hasRole('supervisor') || hasRole('admin')) {
+        const collectorsRes = await api.get(`/api/dashboard/collector-stats?date=${newDate}`);
+        setCollectors(collectorsRes.data?.collectors || []);
+        setCollectorActiveDates(collectorsRes.data?.active_dates || []);
+      }
+    } catch (err) {
+      console.error('Error fetching stats for date:', err);
+    } finally {
+      setLoadingDate(false);
     }
   };
 
@@ -146,11 +171,17 @@ export default function Dashboard() {
 
       {/* Collector Daily Target & Quota Tracker */}
       {hasRole('collector') && (
-        <CollectorDailyQuota stats={stats} collectorName={user?.full_name} />
+        <CollectorDailyQuota
+          stats={stats}
+          collectorName={user?.full_name}
+          selectedDate={selectedDate}
+          onDateChange={handleDateChange}
+          loadingDate={loadingDate}
+        />
       )}
 
       {/* Top Metrics Cards (Role-Tailored) */}
-      <StatsCards stats={stats} />
+      <StatsCards stats={stats} selectedDate={selectedDate} />
 
       {/* 
         ========================================================================
@@ -166,13 +197,23 @@ export default function Dashboard() {
       */}
 
       {/* Operational Grid: Coverage Map & Activity / Collector Stats */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <CoverageMap coverage={coverage} />
-        {isSupervisor || isAdmin ? (
-          <CollectorStats collectors={collectors} />
-        ) : (
-          <RecentActivity activity={activity} />
-        )}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-5 min-w-0">
+          <CoverageMap coverage={coverage} />
+        </div>
+        <div className="lg:col-span-7 min-w-0">
+          {isSupervisor || isAdmin ? (
+            <CollectorStats
+              collectors={collectors}
+              activeDates={collectorActiveDates}
+              selectedDate={selectedDate}
+              onDateChange={handleDateChange}
+              loadingDate={loadingDate}
+            />
+          ) : (
+            <RecentActivity activity={activity} />
+          )}
+        </div>
       </div>
 
       {(isSupervisor || isAdmin) && (

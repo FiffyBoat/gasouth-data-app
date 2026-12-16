@@ -5,6 +5,7 @@ import { validateRecord, validateRecordOnSubmit, handleValidation } from '../mid
 import { auditLog } from '../middleware/audit.js';
 import { findZoneForPoint, findNearbyRecords } from '../utils/spatial.js';
 import { checkDuplicates } from '../utils/duplicateCheck.js';
+import { effectiveCaptureTsSql, getEffectiveCaptureTimestamp } from '../utils/dateSql.js';
 
 const router = express.Router();
 
@@ -58,6 +59,36 @@ router.get('/nearby', authenticate, async (req, res) => {
   } catch (err) {
     console.error('Error fetching nearby records:', err);
     res.status(500).json({ error: 'Failed to fetch nearby records' });
+  }
+});
+
+/**
+ * GET /api/records/active-dates
+ * Returns recent dates that have worked/captured field records (with counts)
+ */
+router.get('/active-dates', authenticate, async (req, res) => {
+  try {
+    const { created_by, scope } = req.query;
+    const ownerId = created_by || (scope === 'mine' ? req.user.id : null);
+    const params = ownerId ? [ownerId] : [];
+    const ownerCond = ownerId ? 'AND r.created_by = $1' : '';
+
+    const result = await query(
+      `SELECT TO_CHAR(DATE(${effectiveCaptureTsSql('r')} AT TIME ZONE 'UTC'), 'YYYY-MM-DD') as date,
+              COUNT(*)::int as count
+       FROM records r
+       WHERE (r.capture_method IS NULL OR r.capture_method != 'imported' OR r.latitude IS NOT NULL)
+         ${ownerCond}
+       GROUP BY 1
+       ORDER BY 1 DESC
+       LIMIT 10`,
+      params
+    );
+
+    res.json({ dates: result.rows || [] });
+  } catch (err) {
+    console.error('Error fetching active dates:', err);
+    res.status(500).json({ error: 'Failed to fetch active dates' });
   }
 });
 
@@ -145,6 +176,8 @@ router.get('/', authenticate, async (req, res) => {
       search,
       start_date,
       end_date,
+      date,
+      source,
       no_gps,
       has_gps,
       limit = 50,
@@ -207,6 +240,26 @@ router.get('/', authenticate, async (req, res) => {
       params.push(end_date);
     }
 
+    if (date) {
+      conditions.push(
+        `DATE(${effectiveCaptureTsSql('r')} AT TIME ZONE 'UTC') = $${paramIndex++}::date`
+      );
+      params.push(date);
+      conditions.push("(r.capture_method IS NULL OR r.capture_method != 'imported' OR r.latitude IS NOT NULL)");
+    }
+
+    if (source === 'new') {
+      conditions.push("(r.attributes->>'bill_number' IS NULL OR r.attributes->>'bill_number' = '')");
+      conditions.push("(r.capture_method IS NULL OR r.capture_method != 'imported')");
+    } else if (source === 'imported_worked') {
+      conditions.push("r.attributes->>'bill_number' IS NOT NULL AND r.attributes->>'bill_number' != ''");
+      conditions.push("(r.capture_method != 'imported' OR (r.latitude IS NOT NULL AND r.longitude IS NOT NULL))");
+    } else if (source === 'imported_unworked') {
+      conditions.push("r.capture_method = 'imported' AND (r.latitude IS NULL OR r.longitude IS NULL)");
+    } else if (source === 'imported_all') {
+      conditions.push("(r.capture_method = 'imported' OR (r.attributes->>'bill_number' IS NOT NULL AND r.attributes->>'bill_number' != ''))");
+    }
+
     if (search) {
       conditions.push(`(r.owner_name ILIKE $${paramIndex} OR r.ghana_post_address ILIKE $${paramIndex} OR r.location_name ILIKE $${paramIndex} OR r.owner_phone ILIKE $${paramIndex})`);
       params.push(`%${search}%`);
@@ -235,7 +288,7 @@ router.get('/', authenticate, async (req, res) => {
         r.created_by, u.full_name as created_by_name,
         r.reviewed_by, rev.full_name as reviewed_by_name,
         r.review_comment, r.review_time,
-        r.created_at, r.updated_at,
+        r.capture_time, r.created_at, r.updated_at,
         COUNT(p.id)::int as photo_count
       FROM records r
       LEFT JOIN zones z ON r.zone_id = z.id
@@ -267,12 +320,27 @@ router.get('/', authenticate, async (req, res) => {
 
 /**
  * GET /api/records/export/csv
- * Exports records in the standard 43-column template format:
- * Firstname | Lastname | Email | Contact phonenumber | Position | Company | Vat | Phonenumber | Country | City | Zip | State | Address | Website | Billing street | Billing city | Billing state | Billing zip | Billing country | Shipping street | Shipping city | Shipping state | Shipping zip | Shipping country | Longitude | Latitude | Stripe id | Location | Landmark | Business Type | Business Category | Service(s) Provided | Valuation Number | Use Code | Zone | UPN | Property Address | Ghana Post Code | Street Name | Collection Area | Sub Collection Area | Rateable Value | Rate Impost
+ * Exports records in either:
+ *   1. format=template (default): Standard 43-column ERP/ZebraRMS template format
+ *   2. format=ledger: Original imported Billing Ledger format enriched with field GPS & updates
+ * Query params: format, status, module, zone_id, has_gps, capture_method
  */
 router.get('/export/csv', authenticate, async (req, res) => {
   try {
-    const { status = 'approved', module: modFilter, zone_id } = req.query;
+    const {
+      format = 'template',
+      status,
+      module: modFilter,
+      zone_id,
+      has_gps,
+      capture_method,
+      source,
+      created_by,
+      scope,
+      date,
+    } = req.query;
+
+    const effectiveStatus = status ?? (format === 'ledger' ? 'all' : 'approved');
 
     const listRes = await query(`
       SELECT r.*, z.name as zone_name
@@ -283,14 +351,136 @@ router.get('/export/csv', authenticate, async (req, res) => {
     `);
     let records = listRes.rows || [];
 
-    if (status && status !== 'all') {
-      records = records.filter((r) => r.status === status);
+    if (created_by) {
+      records = records.filter((r) => r.created_by === created_by);
+    } else if (scope === 'mine') {
+      records = records.filter((r) => r.created_by === req.user.id);
+    }
+    if (effectiveStatus && effectiveStatus !== 'all') {
+      records = records.filter((r) => r.status === effectiveStatus);
     }
     if (modFilter) {
       records = records.filter((r) => r.module === modFilter);
     }
     if (zone_id) {
       records = records.filter((r) => r.zone_id === zone_id);
+    }
+    if (has_gps === '1' || has_gps === 'true') {
+      records = records.filter((r) => r.latitude != null && r.longitude != null);
+    }
+    if (capture_method) {
+      records = records.filter((r) => r.capture_method === capture_method);
+    }
+    if (date) {
+      const targetDate = String(date).slice(0, 10);
+      records = records.filter((r) => {
+        const dt = getEffectiveCaptureTimestamp(r);
+        if (!dt) return false;
+        const isoDate = new Date(dt).toISOString().slice(0, 10);
+        const isWorked = r.capture_method !== 'imported' || r.latitude != null;
+        return isoDate === targetDate && isWorked;
+      });
+    }
+    if (source === 'new') {
+      records = records.filter(
+        (r) => !(r.attributes?.bill_number) && r.capture_method !== 'imported'
+      );
+    } else if (source === 'imported_worked') {
+      records = records.filter(
+        (r) =>
+          !!(r.attributes?.bill_number) &&
+          (r.capture_method !== 'imported' || (r.latitude != null && r.longitude != null))
+      );
+    } else if (source === 'imported_unworked') {
+      records = records.filter(
+        (r) => r.capture_method === 'imported' && (r.latitude == null || r.longitude == null)
+      );
+    } else if (source === 'imported_all') {
+      records = records.filter(
+        (r) => r.capture_method === 'imported' || !!(r.attributes?.bill_number)
+      );
+    }
+
+    const escapeCsv = (val) => {
+      if (val === null || val === undefined || val === '') return '""';
+      const str = String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    if (format === 'ledger') {
+      const ledgerHeaders = [
+        'Bill Number',
+        'Bill ID',
+        'Client ID',
+        'Ratepayer',
+        'Phone',
+        'Location',
+        'Property Address',
+        'Landmark',
+        'Zone',
+        'Description',
+        'Long Description',
+        'Service(s) Provided',
+        'Item Rate',
+        'Sub Total',
+        'Arrears',
+        'Discount',
+        'Total Amount Payable',
+        'Amount Paid',
+        'Outstanding Amount',
+        'Rateable Value',
+        'Revenue Officer',
+        'Created By',
+        'Latitude',
+        'Longitude',
+        'Accuracy (m)',
+        'Capture Method',
+        'Status',
+        'Module',
+      ];
+
+      const ledgerRows = records.map((r) => {
+        const a = r.attributes || {};
+        const locationVal = a.locality || r.location_name || r.ghana_post_address || '';
+        return [
+          escapeCsv(a.bill_number || ''),
+          escapeCsv(a.bill_id || ''),
+          escapeCsv(a.client_id || ''),
+          escapeCsv(r.owner_name || ''),
+          escapeCsv(r.owner_phone || ''),
+          escapeCsv(locationVal),
+          escapeCsv(a.property_address || locationVal),
+          escapeCsv(a.landmark || ''),
+          escapeCsv(r.zone_name || ''),
+          escapeCsv(a.business_category || ''),
+          escapeCsv(a.business_type || ''),
+          escapeCsv(a.services_provided || ''),
+          escapeCsv(a.item_rate ?? ''),
+          escapeCsv(a.sub_total ?? ''),
+          escapeCsv(a.arrears ?? ''),
+          escapeCsv(a.discount ?? ''),
+          escapeCsv(a.total_amount_payable ?? ''),
+          escapeCsv(a.amount_paid ?? ''),
+          escapeCsv(a.outstanding_amount ?? ''),
+          escapeCsv(a.rateable_value ?? ''),
+          escapeCsv(a.revenue_officer || ''),
+          escapeCsv(a.legacy_created_by || ''),
+          r.latitude != null ? r.latitude : '',
+          r.longitude != null ? r.longitude : '',
+          r.accuracy_m != null ? r.accuracy_m : '',
+          escapeCsv(r.capture_method || ''),
+          escapeCsv(r.status || ''),
+          escapeCsv(r.module || ''),
+        ].join(',');
+      });
+
+      const csvContent = [ledgerHeaders.join(','), ...ledgerRows].join('\r\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="gasouth_billing_ledger_export_${Date.now()}.csv"`
+      );
+      return res.send(csvContent);
     }
 
     // Exact 43 template headers in precise order
@@ -339,12 +529,6 @@ router.get('/export/csv', authenticate, async (req, res) => {
       'Rateable Value',
       'Rate Impost',
     ];
-
-    const escapeCsv = (val) => {
-      if (val === null || val === undefined || val === '') return '""';
-      const str = String(val);
-      return `"${str.replace(/"/g, '""')}"`;
-    };
 
     const rows = records.map((r) => {
       const a = r.attributes || {};
@@ -939,10 +1123,11 @@ router.put(
           ? 'location = ST_SetSRID(ST_MakePoint($2, $3), 4326),'
           : '';
 
-        // If a collector or admin is editing an imported draft, claim ownership for them
+        // If a collector or admin is editing an imported draft, claim ownership and set true capture_time
         const shouldClaimRecord =
           (req.user.role === 'collector' || req.user.role === 'admin') && isImportedDraft && !isOwner;
         const createdBySetSql = shouldClaimRecord ? ', created_by = $16' : '';
+        const captureTimeSetSql = isImportedDraft && hasGps ? ', capture_time = now()' : '';
 
         const updateSql = `
           UPDATE records
@@ -964,6 +1149,7 @@ router.put(
             zone_id = COALESCE($13, zone_id),
             status = $14,
             updated_at = now()
+            ${captureTimeSetSql}
             ${createdBySetSql}
           WHERE id = $15
           RETURNING *;

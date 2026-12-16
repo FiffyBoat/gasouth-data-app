@@ -16,7 +16,7 @@ export default function CoverageMap({ coverage = [] }) {
         </div>
       </div>
 
-      <div className="space-y-3.5">
+      <div className="space-y-3.5 max-h-[420px] overflow-y-auto pr-1">
         {coverage.length === 0 ? (
           <p className="text-xs text-gray-400 py-4 text-center">No zones defined yet.</p>
         ) : (

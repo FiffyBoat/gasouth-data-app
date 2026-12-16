@@ -129,9 +129,9 @@ export default function MapExplorer() {
       {/* Map Explorer Area */}
       <div className="relative flex-1 w-full bg-gray-100 rounded-2xl overflow-hidden shadow-sm border border-gray-200">
 
-        {/* GPS Record Count Banner */}
+        {/* GPS Record Count Banner — positioned below MapView's 3D/Satellite pill */}
         {!loading && (
-          <div className="absolute top-3 left-3 z-10 bg-black/60 backdrop-blur-sm text-white px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-2 shadow">
+          <div className="absolute top-14 left-3 z-10 max-w-[calc(100vw-1.5rem)] bg-black/65 backdrop-blur-sm text-white px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-2 shadow pointer-events-none">
             <MapPin className="w-3.5 h-3.5 text-green-400" />
             <span>
               <strong>{gpsStats.visible}</strong> GPS-pinned record{gpsStats.visible !== 1 ? 's' : ''} visible
